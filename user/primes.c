@@ -2,7 +2,7 @@
 #include "kernel/stat.h"
 #include "user/user.h"
 
-int buf[280];
+static int buf[280];
 
 void primes(int len) {
   if (len < 1) {
