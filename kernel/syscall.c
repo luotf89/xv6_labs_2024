@@ -167,7 +167,7 @@ syscall(void)
     // and store its return value in p->trapframe->a0
     p->trapframe->a0 = syscalls[num]();
     if ((1 << num) & p->tracemask) {
-      printf("%d: syscall %s -> %lu\n", p->pid, syscalls_name[num], p->trapframe->a0);
+      printf("%d: syscall %s -> %d\n", p->pid, syscalls_name[num], (int)p->trapframe->a0);
     }
   } else {
     printf("%d %s: unknown sys call %d\n",
