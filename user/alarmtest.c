@@ -89,10 +89,12 @@ test1()
   j = 0;
   sigalarm(2, periodic);
   for(i = 0; i < 500000000; i++){
-    if(count >= 10)
+    if(count >= 10) {
       break;
+    }
     foo(i, &j);
   }
+  printf("after test1 start\n");
   if(count < 10){
     printf("\ntest1 failed: too few calls to the handler\n");
   } else if(i != j){
@@ -103,7 +105,7 @@ test1()
     // occurred; another is that that registers may not be
     // restored correctly, causing i or j or the address ofj
     // to get an incorrect value.
-    printf("\ntest1 failed: foo() executed fewer times than it was called\n");
+    printf("\ntest1 failed: foo() executed fewer times than it was called, %d, %d, %d\n", i, j, count);
   } else {
     printf("test1 passed\n");
   }

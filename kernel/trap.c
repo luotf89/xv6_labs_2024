@@ -66,6 +66,12 @@ usertrap(void)
 
     syscall();
   } else if((which_dev = devintr()) != 0){
+    if (which_dev == 2) {
+      if (p->interval_ticks > 0 && ++p->curr_ticks == p->interval_ticks) {
+        *(p->saved_trapframe) = *(p->trapframe);
+        p->trapframe->epc = p->alarm_func;
+      }
+    }
     // ok
   } else {
     printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
@@ -77,8 +83,9 @@ usertrap(void)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if(which_dev == 2) {
     yield();
+  }
 
   usertrapret();
 }
@@ -215,4 +222,5 @@ devintr()
     return 0;
   }
 }
+
 

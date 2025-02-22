@@ -160,11 +160,23 @@ printf(char *fmt, ...)
 }
 
 void
+backtrace(void) {
+  uint64 fp;
+  fp = r_fp();
+  printf("backtrace:\n");
+  while(fp < PGROUNDUP(fp)) {
+    printf("%p\n", (void*)*(uint64*)(fp-8));
+    fp = *(uint64*)(fp-16);
+  }
+}
+
+void
 panic(char *s)
 {
   pr.locking = 0;
   printf("panic: ");
   printf("%s\n", s);
+  backtrace();
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;
