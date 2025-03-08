@@ -23,11 +23,43 @@ struct {
   struct run *freelist;
 } kmem;
 
+#define PAGENUM ((PGROUNDUP(PHYSTOP) - PGROUNDUP(KERNBASE)) / PGSIZE)
+#define PAGEID(pa) ((PGROUNDUP(pa) - PGROUNDUP(KERNBASE)) / PGSIZE)
+
+struct {
+  uint32 refs[PAGENUM];
+  struct spinlock lock;
+} pagerefs;
+
 void
 kinit()
 {
+  initlock(&pagerefs.lock, "pagerefs");
+  for (uint32 i = 0; i < PAGENUM; i++) {
+    pagerefs.refs[i] = 0;
+  }
   initlock(&kmem.lock, "kmem");
   freerange(end, (void*)PHYSTOP);
+}
+
+int inc_page_ref(uint64 pa) {
+  int ret = 0;
+  acquire(&pagerefs.lock);
+  uint64 idx = PAGEID(pa);
+  pagerefs.refs[idx] += 1;
+  ret = pagerefs.refs[idx];
+  release(&pagerefs.lock);
+  return ret;
+}
+
+int dec_page_ref(uint64 pa) {
+  int ret = 0;
+  acquire(&pagerefs.lock);
+  uint64 idx = PAGEID(pa);
+  pagerefs.refs[idx] -= 1;
+  ret = pagerefs.refs[idx];
+  release(&pagerefs.lock);
+  return ret;
 }
 
 void
@@ -35,8 +67,10 @@ freerange(void *pa_start, void *pa_end)
 {
   char *p;
   p = (char*)PGROUNDUP((uint64)pa_start);
-  for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
+  for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE) {
+    pagerefs.refs[PAGEID((uint64)p)] = 1;
     kfree(p);
+  }
 }
 
 // Free the page of physical memory pointed at by pa,
@@ -47,19 +81,22 @@ void
 kfree(void *pa)
 {
   struct run *r;
-
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
-
-  // Fill with junk to catch dangling refs.
-  memset(pa, 1, PGSIZE);
-
-  r = (struct run*)pa;
-
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  int ref = dec_page_ref((uint64)pa);
+  if (ref < 0) {
+    panic("dec_page_ref");
+  } else {
+    if (ref == 0) {
+      // Fill with junk to catch dangling refs.
+      memset((void*)pa, 1, PGSIZE);
+      r = (struct run*)pa;
+      acquire(&kmem.lock);
+      r->next = kmem.freelist;
+      kmem.freelist = r;
+      release(&kmem.lock);
+    }
+  }
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -72,11 +109,14 @@ kalloc(void)
 
   acquire(&kmem.lock);
   r = kmem.freelist;
-  if(r)
+  if(r) {
     kmem.freelist = r->next;
+  }
   release(&kmem.lock);
 
-  if(r)
+  if(r) {
+    (void)inc_page_ref((uint64)r);
     memset((char*)r, 5, PGSIZE); // fill with junk
+  }
   return (void*)r;
 }
