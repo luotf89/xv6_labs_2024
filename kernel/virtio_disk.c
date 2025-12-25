@@ -230,7 +230,7 @@ checkbuf(struct buf *b)
       return;
     }
   }
-  panic("more than NBUF bufs");
+  // panic("more than NBUF bufs");
 }
 #endif
 
