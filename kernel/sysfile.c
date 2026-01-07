@@ -333,6 +333,27 @@ sys_open(void)
       end_op();
       return -1;
     }
+    int depth = 0;
+    while (ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)) {
+      char name[MAXPATH];
+      if (readi(ip, 0, (uint64)name, 0, MAXPATH) == 0) {
+        iunlockput(ip);
+        end_op();
+        return -1;
+      }
+      iunlockput(ip);
+      if ((ip = namei(name)) == 0) {
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+      depth++;
+      if (depth > 10) {
+        iunlockput(ip);
+        end_op();
+        return -1;
+      }
+    }
   }
 
   if(ip->type == T_DEVICE && (ip->major < 0 || ip->major >= NDEV)){
@@ -502,4 +523,36 @@ sys_pipe(void)
     return -1;
   }
   return 0;
+}
+
+// Create the path new as a symbol link to the same inode as old.
+uint64
+sys_symlink(void)
+{
+  char new[MAXPATH], old[MAXPATH];
+  struct inode *ip;
+
+  if(argstr(0, old, MAXPATH) < 0 || argstr(1, new, MAXPATH) < 0)
+    return -1;
+
+  if (namei(new) != 0) {
+    return -1;
+  }
+
+  int ret = 0;
+  begin_op();
+  if((ip = create(new, T_SYMLINK, 0, 0)) == 0){
+    ret = -1;
+    goto final;
+  }
+
+  if (writei(ip, 0, (uint64)old, 0, MAXPATH) < 0) {
+    ret = -1;
+    iunlockput(ip);
+    goto final;
+  }
+  iunlockput(ip);
+final:
+  end_op();
+  return ret;
 }
