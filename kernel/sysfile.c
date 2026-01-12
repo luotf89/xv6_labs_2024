@@ -503,3 +503,114 @@ sys_pipe(void)
   }
   return 0;
 }
+
+uint64
+sys_mmap(void)
+{
+  uint64 addr, len, offset;
+  int fd, prot, flags;
+  struct file* f;
+  uint64 ret = -1;
+  argaddr(0, &addr);
+  argaddr(1, &len);
+  argint(2, &prot);
+  argint(3, &flags);
+  argaddr(5, &offset);
+  if (argfd(4, &fd, &f) != 0) {
+    return ret;
+  }
+
+  // p-sz 是按PGSIZE 粒度分配的
+  // 保证len 是按PGSIZE 粒度分配
+  struct proc *p = myproc();
+  len = PGROUNDUP(len);
+  p->sz = PGROUNDUP(p->sz);
+  
+  if (MAXVA - len < p->sz) {
+    return ret;
+  }
+  if (!f->readable && (prot & PROT_READ)) {
+    return ret;
+  }
+  if (!f->writable && (prot & PROT_WRITE) && (flags == MAP_SHARED)) {
+    return ret;
+  }
+  
+  struct vma *vma_ptr = 0;
+  for (int i = 0; i < NVMA; i++) {
+    if (p->vmas[i].valid == 0) {
+      p->vmas[i].valid = 1;
+      vma_ptr = &p->vmas[i];
+      break;
+    }
+  }
+  if (!vma_ptr) {
+    return -1;
+  }
+  filedup(f);
+  vma_ptr->addr = p->sz;
+  p->sz += len; 
+  vma_ptr->size = len;
+  vma_ptr->prot = prot;
+  vma_ptr->flags = flags;
+  vma_ptr->offset = offset;
+  vma_ptr->fd = fd;
+  vma_ptr->f = f;
+  return vma_ptr->addr;
+}
+
+uint64
+sys_munmap()
+{
+  uint64 addr, len;
+
+  argaddr(0, &addr);
+  argaddr(1, &len);
+  addr = PGROUNDDOWN(addr);
+  len = PGROUNDUP(len);
+  struct proc *p = myproc();
+  // 由于mmap 是lazy alloc，在调用释放时可能pa 没有分配
+  // 在调用 uvmumap时释放物理内存
+  // 和调用 file写文件时由于没有物理内存失败
+  // 解决方法 有两种
+  // 1、先调用copyin 触发pagefault 分配物理内存
+  // 2、修改uvmmap 和 filewrite 逻辑
+  struct vma *vma_ptr = 0;
+  for (int i = 0; i < NVMA; i++) {
+    vma_ptr = &p->vmas[i];
+    if (p->vmas[i].valid &&
+        (addr >= p->vmas[i].addr &&
+         addr < p->vmas[i].addr + p->vmas[i].size)) {
+      vma_ptr = &p->vmas[i];
+      break;
+    }
+  }
+  if (!vma_ptr) {
+    return -1;
+  }
+  if (len > vma_ptr->size - (addr- vma_ptr->addr)) {
+    len = vma_ptr->size;
+  }
+  if (vma_ptr->flags & MAP_SHARED) {
+    // filewrite(vma_ptr->f, addr, len);
+    begin_op();
+    ilock(vma_ptr->f->ip);
+    writei(vma_ptr->f->ip, 1, addr, vma_ptr->offset, len);
+    iunlock(vma_ptr->f->ip);
+    end_op();
+  }
+  uvmunmap(p->pagetable, addr, len/PGSIZE, 1);
+  if (addr == vma_ptr->addr && len == vma_ptr->size) {
+    vma_ptr->valid = 0;
+    fileclose(vma_ptr->f);
+  } else if (addr == vma_ptr->addr) {
+    vma_ptr->addr += len;
+    vma_ptr->size -= len;
+    vma_ptr->offset += len;
+  } else if((addr + len) == (vma_ptr->addr + vma_ptr->size)) {
+    vma_ptr->size -= len;
+  } else {
+    panic("munmap mid addr in mmap");
+  }
+  return 0;
+}

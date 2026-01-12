@@ -5,6 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
+#include "fcntl.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -67,6 +71,58 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if ((r_scause() == 13) || (r_scause() == 15)) {
+    struct proc *p = myproc();
+    uint64 va = r_stval();
+    struct vma *vma_ptr;
+    int find_flag = 0;
+    for (int i = 0; i < NVMA; i++) {
+      vma_ptr = &p->vmas[i];
+      if (vma_ptr->valid == 1 &&
+          (va >= vma_ptr->addr &&
+           va < vma_ptr->addr + vma_ptr->size)) {
+        if (r_scause() == 13 && !(vma_ptr->prot & PROT_READ)) {
+          printf("current addr has no read privilege\n");
+          setkilled(p);
+          break;
+        }
+        if (r_scause() == 15 && !(vma_ptr->prot & PROT_WRITE)) {
+          printf("current addr has no write privilege\n");
+          setkilled(p);
+          break;
+        }
+
+        uint64 pa = (uint64)kalloc();
+        if (!pa) {
+          printf("usertrap() vma kalloc pa failed!, va: %lx\n", va);
+          break;
+        }
+        memset((void *)pa, 0, PGSIZE);
+        ilock(vma_ptr->f->ip);
+        if (readi(vma_ptr->f->ip, 0, pa, vma_ptr->offset + (va - vma_ptr->addr), PGSIZE) == -1) {
+          iunlock(vma_ptr->f->ip);
+          printf("usertrap() read f failed!\n");
+          break;
+        }
+        iunlock(vma_ptr->f->ip);
+        int perm = PTE_U; // 权限设置
+        if (vma_ptr->prot & PROT_READ)
+          perm |= PTE_R;
+        if (vma_ptr->prot & PROT_WRITE)
+          perm |= PTE_W;
+        if (vma_ptr->prot & PROT_EXEC)
+          perm |= PTE_X;
+        if (mappages(p->pagetable, va, PGSIZE, pa, perm) == -1) {
+          printf("mmap vms mappages pa failed!\n");
+          break;
+        }
+        find_flag = 1;
+        break;
+      }
+    }
+    if (!find_flag) {
+      setkilled(p);
+    }
   } else {
     printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
     printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());

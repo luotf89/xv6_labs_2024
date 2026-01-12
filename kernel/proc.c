@@ -5,6 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "fcntl.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
 
 struct cpu cpus[NCPU];
 
@@ -55,6 +59,9 @@ procinit(void)
       initlock(&p->lock, "proc");
       p->state = UNUSED;
       p->kstack = KSTACK((int) (p - proc));
+      for (int i = 0; i < NVMA; i++) {
+        p->vmas[i].valid = 0;
+      }
   }
 }
 
@@ -308,6 +315,13 @@ fork(void)
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
+  for(int i = 0; i < NDEV; i++) {
+    if (p->vmas[i].valid) {
+      np->vmas[i] = p->vmas[i];
+      filedup(p->vmas[i].f);
+    }
+  }
+
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
@@ -350,6 +364,22 @@ exit(int status)
 
   if(p == initproc)
     panic("init exiting");
+  struct vma *vma_ptr;
+  for(int i = 0; i < NVMA; i++) {
+    vma_ptr = &p->vmas[i];
+    if (vma_ptr->valid) {
+      if (vma_ptr->flags & MAP_SHARED) {
+        begin_op();
+        ilock(vma_ptr->f->ip);
+        writei(vma_ptr->f->ip, 1, vma_ptr->addr, vma_ptr->offset, vma_ptr->size);
+        iunlock(vma_ptr->f->ip);
+        end_op();
+      }
+      fileclose(vma_ptr->f);
+      uvmunmap(p->pagetable, vma_ptr->addr, vma_ptr->size/PGSIZE, 1);
+      vma_ptr->valid = 0;
+    }
+  }
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){
